@@ -5,14 +5,17 @@ from __future__ import annotations
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from derivlab.agents.commentary import local_news, local_report
 from derivlab.config import STRATEGY_ORDER
+from derivlab.ui import _arena_kpis, _arena_leaderboard_view
 
 
 def _clean(at: AppTest) -> None:
     assert not at.exception, [str(item.value) for item in at.exception]
     assert not at.error, [item.value for item in at.error]
     body = "\n".join(
-        item.value for item in list(at.markdown) + list(at.caption) + list(at.warning)
+        item.value
+        for item in list(at.markdown) + list(at.caption) + list(at.warning) + list(at.success)
     )
     assert "unexpected condition" not in body
     assert "Traceback" not in body
@@ -140,3 +143,42 @@ def test_game_game_setup_other_strategies(strategy):
     _clean(at)
     at.selectbox(key="game_asset").set_value("MSFT").run()
     _clean(at)
+
+
+def test_ai_arena_verdict_matches_leaderboard():
+    at = _new_app()
+    at.radio(key="page_selector").set_value("arena").run()
+    _clean(at)
+    at.button(key="arena_run").click().run()
+    _clean(at)
+
+    result = at.session_state["arena_result"]
+    assert result is not None
+    kpis = " ".join(_arena_kpis(result))
+    board = _arena_leaderboard_view(result)
+
+    winner_card = "You" if result.winner.is_user else result.winner.name.replace(" AI", "")
+    assert winner_card in kpis
+    assert f"#{result.user_rank}" in kpis
+    assert board.iloc[0]["Desk"] == result.winner.name
+    assert int(board.iloc[0]["Rank"]) == 1
+    assert result.report.markdown == local_report(result.payload)
+    assert [item.headline for item in result.news.items] == [
+        item.headline for item in local_news(result.payload)
+    ]
+    assert f"rank #{result.user_rank}" in result.report.markdown
+    assert (
+        "percentage points" in result.report.markdown
+        or "effectively equal" in result.report.markdown
+    )
+    body = "\n".join(
+        item.value
+        for item in list(at.markdown)
+        + list(at.caption)
+        + list(at.warning)
+        + list(at.success)
+    )
+    assert "Last cycle:" in body
+    assert result.winner.name in body
+    if not result.winner.is_user:
+        assert "You won the cycle" not in result.report.markdown

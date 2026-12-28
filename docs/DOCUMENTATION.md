@@ -81,7 +81,7 @@ python scripts/update_coverage_badge.py --check
 ```
 
 The CI threshold is **80%**. The badge is generated from the measured total
-(currently **85%**) and committed at `docs/badges/coverage.svg`.
+(currently **86%**) and committed at `docs/badges/coverage.svg`.
 
 ---
 
