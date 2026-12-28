@@ -93,6 +93,9 @@ Resolution rules:
 - The minimal two-desk payload without a leaderboard can still resolve from
   explicit `winner.rank == 1` and `user_portfolio.rank`. If the user is ranked
   first, the supplied winner must agree with the available identity evidence.
+  A repeated stable key is legitimate only when its present ranks agree (for
+  example, a winner snapshot that mirrors the rank-one rival); the same key at
+  different ranks is unresolved.
 - Duplicate identities/ranks, invalid ranks (zero, negative, boolean, string),
   key conflicts, winner/rank conflicts, malformed entries, or a missing decisive
   rank produce `user_won=None`. There is no guess.
@@ -103,6 +106,13 @@ metrics are preserved; a missing return renders as `n/a`, never as a fabricated
 zero. The local report's comparison with AlphaVanguard stays separate from the
 overall winner, and a return gap that rounds to zero is described as effectively
 equal rather than “ahead by +0.0”.
+
+First-place tie wording is intentionally narrow: it is used only when the valid
+board rows at ranks 1 and 2 have distinct stable keys and finite equal scores.
+A winner is never compared with itself, and a tie among lower-ranked desks does
+not change the first-place wording. Missing scores omit the tie explanation;
+the report does not infer a specific tie-break criterion from rounded returns.
+The engine has already applied the ordering.
 
 `generate_report()` and `generate_news()` skip the provider entirely when the
 verdict is unresolved, returning the neutral local output with an error reason.
@@ -116,6 +126,9 @@ structured-output design and are outside this change.
 Tests:
 
 - `tests/test_arena_verdict.py` — the 12 supplied regression cases.
+- `tests/test_arena_verdict_followup.py` — the four PR #21 follow-up checks.
+- `tests/test_arena_verdict_followup_controls.py` — controls for a tied user
+  win, a lower-place tie, missing top scores, and repeated-key same-rank data.
 - `tests/test_arena_verdict_resolver.py` — direct resolver, immutability, invalid
   and conflicting evidence, tie and missing-value cases.
 - `tests/test_arena_verdict_integration.py` — real `arena_score()` values,

@@ -409,6 +409,17 @@ def _resolve_explicit(payload: dict[str, Any]) -> ArenaVerdict:
         )
     ):
         return _unavailable("explicit verdict has invalid identity or rank evidence")
+    key_ranks: dict[str, int] = {}
+    for key, rank in (
+        (winner_key, winner_rank),
+        (user_key, user_rank),
+        (rival_key, rival_rank),
+    ):
+        if key is None or rank is None:
+            continue
+        if key in key_ranks and key_ranks[key] != rank:
+            return _unavailable("the same stable key appears at incompatible ranks")
+        key_ranks[key] = rank
     if winner_rank != 1:
         return _unavailable("supplied winner is missing rank one")
     if user_rank is None:
@@ -495,20 +506,56 @@ def _trigger_sentence(payload: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _first_place_tie(payload: dict[str, Any], verdict: ArenaVerdict) -> bool | None:
+    """Return True only when the rank-one and rank-two rows tie on finite score."""
+
+    if verdict.winner is None or verdict.user_won is None:
+        return None
+    board = payload.get("leaderboard")
+    if not isinstance(board, list) or not board:
+        return None
+    top: dict[str, Any] | None = None
+    second: dict[str, Any] | None = None
+    for raw in board:
+        if not isinstance(raw, dict):
+            return None
+        rank = raw.get("rank")
+        if rank == 1:
+            if top is not None:
+                return None
+            top = raw
+        elif rank == 2:
+            if second is not None:
+                return None
+            second = raw
+    if top is None or second is None:
+        return None
+    top_key, _ = _key_state(top)
+    second_key, _ = _key_state(second)
+    winner_key, _ = _key_state(verdict.winner)
+    if top_key is None or second_key is None or winner_key is None:
+        return None
+    if top_key == second_key or top_key != winner_key:
+        return None
+    top_score = _optional_float(top.get("score"))
+    second_score = _optional_float(second.get("score"))
+    if top_score is None or second_score is None:
+        return None
+    return top_score == second_score
+
+
 def _standings_phrase(
     winner_name: str,
     winner: dict[str, Any],
-    user: dict[str, Any],
     user_rank: int,
+    first_place_tie: bool | None,
 ) -> str:
-    winner_score = _optional_float(winner.get("score"))
-    user_score = _optional_float(user.get("score"))
-    if winner_score is not None and user_score is not None:
-        if winner_score == user_score:
-            return (
-                f"the arena tie-break placed {winner_name} first at rank #1 and you at "
-                f"rank #{user_rank}"
-            )
+    if first_place_tie is True:
+        return (
+            f"the arena tie-break placed {winner_name} first at rank #1 and you at "
+            f"rank #{user_rank}"
+        )
+    if _optional_float(winner.get("score")) is not None:
         return (
             f"the overall arena score placed {winner_name} first at rank #1 and you at "
             f"rank #{user_rank}"
@@ -517,7 +564,6 @@ def _standings_phrase(
         f"the supplied standings placed {winner_name} first at rank #1 and you at "
         f"rank #{user_rank}"
     )
-
 
 def local_report(payload: dict[str, Any]) -> str:
     user = _snapshot(payload.get("user_portfolio"))
@@ -543,6 +589,7 @@ def local_report(payload: dict[str, Any]) -> str:
     user_rank = verdict.user_rank
     winner_name = _desk_name(winner, "Desk") if winner else ""
     user_key, _ = _key_state(user)
+    first_place_tie = _first_place_tie(payload, verdict)
 
     summary_lines = [REPORT_HEADINGS[0], ""]
     if verdict.user_won is None:
@@ -554,8 +601,7 @@ def local_report(payload: dict[str, Any]) -> str:
     else:
         winner_score = _optional_float(winner.get("score"))
         user_score = _optional_float(user.get("score"))
-        score_tie = winner_score is not None and user_score is not None and winner_score == user_score
-        tie_phrase = " on the arena tie-break" if score_tie else ""
+        tie_phrase = " on the arena tie-break" if first_place_tie is True else ""
         winner_bits = [f"**{winner_name}** won the {scenario} cycle on {asset}{tie_phrase}"]
         if winner_score is not None:
             winner_bits.append(f"with a score of {winner_score:.1f}")
@@ -646,7 +692,7 @@ def local_report(payload: dict[str, Any]) -> str:
         reasons: list[str] = []
         if user_return is not None and rival_return is not None:
             gap = round((user_return - rival_return) * 100.0, 1)
-            standings = _standings_phrase(winner_name, winner, user, user_rank)
+            standings = _standings_phrase(winner_name, winner, user_rank, first_place_tie)
             if gap > 0:
                 reasons.append(
                     f"Your return was {gap:.1f} percentage points higher than AlphaVanguard's, "
@@ -662,7 +708,7 @@ def local_report(payload: dict[str, Any]) -> str:
                     f"Your return was effectively equal to AlphaVanguard's; {standings}."
                 )
         else:
-            standings = _standings_phrase(winner_name, winner, user, user_rank)
+            standings = _standings_phrase(winner_name, winner, user_rank, first_place_tie)
             reasons.append(
                 f"{standings[:1].upper()}{standings[1:]}; the return comparison is unavailable."
             )
