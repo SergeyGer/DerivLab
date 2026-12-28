@@ -3,7 +3,7 @@
 **Runtime:** 79.8 seconds
 **Format:** 1920×1080 · 24 fps · H.264 / AAC
 **Narration:** English neural voice (Edge TTS, `en-US-AndrewNeural`)
-**Screen capture:** DerivLab 1.2.0, local deterministic mode (no API keys)
+**Screen capture:** DerivLab 1.2.0 recording, local deterministic mode (no API keys)
 **Music:** original synthesized ambient bed
 
 Watch: [`derivlab-ai-arena.mp4`](derivlab-ai-arena.mp4) ·

@@ -2,7 +2,12 @@
 
 All notable changes to DerivLab are documented here.
 
-## [Unreleased]
+## [1.2.1] - 2026-12-28
+
+### Changed
+
+- Version bumped to **1.2.1**; Docker, Compose, and GHCR defaults now target
+  1.2.1. The package `__version__` now matches `APP_VERSION`.
 
 ### Documentation
 

@@ -1,11 +1,12 @@
 # Compatibility & Version Matrix
 
-**Last verified:** 2026-10-23
-**Current release:** 1.2.0
+**Last verified:** 2026-12-28
+**Current release:** 1.2.1
 
 | Release | Status | Python | Streamlit | PyArrow | NumPy / SciPy | Plotly | GHCR |
 |---|---|---:|---:|---:|---:|---:|---|
-| **1.2.0** | **Current** | 3.10–3.13¹ | 1.54.0 | 23.0.1 | 2.2.6 / 1.15.3 | 5.24.1 | `latest`, `1.2.0` |
+| **1.2.1** | **Current** | 3.10–3.13¹ | 1.54.0 | 23.0.1 | 2.2.6 / 1.15.3 | 5.24.1 | `latest`, `1.2.1` |
+| 1.2.0 | Previous | 3.10–3.13¹ | 1.54.0 | 23.0.1 | 2.2.6 / 1.15.3 | 5.24.1 | `1.2.0` |
 | 1.1.0 | Superseded (security) | 3.10–3.12 | 1.40.2 | 16.1.0 | 1.26.4 / 1.13.1 | 5.24.1 | `1.1.0` |
 | 1.0.1 | Legacy | 3.10–3.12 | 1.40.2 | 16.1.0 | 1.26.4 / 1.13.1 | 5.24.1 | not published |
 
@@ -16,11 +17,11 @@ use **Python 3.11** as the recommended production baseline.
 
 | Environment | Status | Notes |
 |---|---|---|
-| Docker / Compose | ✅ | `derivlab:1.2.0`, Python 3.11 |
+| Docker / Compose | ✅ | `derivlab:1.2.1`, Python 3.11 |
 | GHCR | ✅ | multi-arch `linux/amd64` + `linux/arm64` |
 | Streamlit Community Cloud | ✅ | live demo; Python 3.10–3.13 compatible |
-| Local Python 3.12 | ✅ | 248 tests |
-| CI Python 3.11 | ✅ | lint, 248 tests, Docker health, Docs |
+| Local Python 3.12 | ✅ | 304 tests |
+| CI Python 3.11 | ✅ | lint, 304 tests, Docker health, Docs |
 | CodeQL | ✅ | 0 open alerts |
 
 ## AI models

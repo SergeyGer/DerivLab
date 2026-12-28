@@ -13,7 +13,7 @@ MAJOR.MINOR.PATCH
 - **PATCH** — bug fixes, documentation, performance, or visual polish that does
   not change the public contract.
 
-The current release is **1.2.0**.
+The current release is **1.2.1**.
 
 ---
 
@@ -23,7 +23,7 @@ A release is complete only when all of these exist:
 
 | Artifact | Convention |
 |---|---|
-| Git tag | `vMAJOR.MINOR.PATCH` (for example `v1.2.0`) |
+| Git tag | `vMAJOR.MINOR.PATCH` (for example `v1.2.1`) |
 | GitHub Release | Title `DerivLab X.Y.Z — <theme>` with highlights and verification |
 | GHCR image | `ghcr.io/sergeyger/derivlab:latest` and `:X.Y.Z` |
 | CHANGELOG | A `## [X.Y.Z]` section with Added/Changed/Fixed |
@@ -37,10 +37,13 @@ The image workflow also publishes a `sha-<short>` tag for traceability.
 
 ## Release checklist
 
-1. Update `APP_VERSION` in `derivlab/config.py`.
-2. Update the `Dockerfile` build arg and the Compose image tag.
-3. Add the `CHANGELOG.md` section.
-4. Update the Wiki Release Notes and any changed setup instructions.
+1. Update `APP_VERSION` in `derivlab/config.py`, `__version__` in
+   `derivlab/__init__.py`, and `project.version` in `pyproject.toml`.
+2. Update the `Dockerfile` build arg, the Compose image tag, and the
+   `publish-image` workflow default.
+3. Add the `CHANGELOG.md` section and a `docs/versions/vX.Y.Z.md` snapshot.
+4. Update `docs/COMPATIBILITY.md`, the Wiki Release Notes, Compatibility,
+   Versioning, and any changed setup instructions.
 5. Run:
    ```bash
    ruff check .

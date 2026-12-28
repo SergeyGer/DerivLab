@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from derivlab.config import ASSETS
+from derivlab.config import APP_VERSION, ASSETS
 from derivlab.data_fetcher import MarketDataService
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,7 +151,7 @@ def test_documentation_infrastructure_assets():
         "docs/COMPATIBILITY.md",
         "docs/OWNERS.md",
         "docs/versions/README.md",
-        "docs/versions/v1.2.0.md",
+        f"docs/versions/v{APP_VERSION}.md",
         ".github/CODEOWNERS",
         ".github/ISSUE_TEMPLATE/docs-feedback.yml",
         "docs/adr/README.md",
@@ -173,7 +173,7 @@ def test_documentation_infrastructure_assets():
     assert "docs/COMPATIBILITY.md" in readme
     assert "docs-feedback.yml" in readme
     compatibility = (ROOT / "docs" / "COMPATIBILITY.md").read_text(encoding="utf-8")
-    assert "**Current release:** 1.2.0" in compatibility
+    assert f"**Current release:** {APP_VERSION}" in compatibility
     assert "**Last verified:**" in compatibility
 
 
