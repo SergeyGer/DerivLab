@@ -29,6 +29,11 @@ All notable changes to DerivLab are documented here.
 
 ### Fixed
 
+- First-place tie explanations now compare the distinct rank-one and rank-two
+  desks, not the winner with itself; lower-place ties and missing scores do not
+  produce tie claims. Explicit snapshots reject the same stable key at two
+  different ranks while still accepting a winner snapshot that mirrors its
+  rank-one rival.
 - AI Arena reports and the local NewsWire now use one ranked-verdict resolver:
   the rank-one desk is authoritative, the user's rank is checked/recovered,
   conflicting or incomplete rankings render **Ranking unavailable**, and a
