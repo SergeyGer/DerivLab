@@ -29,6 +29,12 @@ All notable changes to DerivLab are documented here.
 
 ### Fixed
 
+- AI Arena reports and the local NewsWire now use one ranked-verdict resolver:
+  the rank-one desk is authoritative, the user's rank is checked/recovered,
+  conflicting or incomplete rankings render **Ranking unavailable**, and a
+  higher return can no longer be reported as a win. The LLM provider is skipped
+  for unresolved rankings; wrong narrative text still cannot change scoring,
+  ranks, winner, user position, or trades.
 - Streamlit Cloud dependency installation on Python 3.13 by moving NumPy to
   2.2.6 and SciPy to 1.15.3 (wheels for Python 3.10–3.13).
 - Restored Python 3.10 runtime compatibility by using `datetime.timezone.utc`

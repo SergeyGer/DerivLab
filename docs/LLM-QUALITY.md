@@ -1,6 +1,6 @@
 # LLM Quality & Reliability
 
-**Last verified:** 2026-10-23
+**Last verified:** 2026-12-28
 **Applies to:** DerivLab 1.2.0
 **Owner:** [@SergeyGer](https://github.com/SergeyGer)
 
@@ -58,6 +58,7 @@ structural score would create false confidence in semantic truth.
 | JSON extraction | ✅ | Fenced or chatty JSON is extracted; invalid JSON returns `None` | `extract_json_object`, `extract_json_array` in `derivlab/agents/parsing.py` |
 | Decision schema | ✅ | Allowed strategy and tenor; bounded numeric fields; invalid persona falls back per agent | `normalize_agent_decision`, `_parse_llm_decisions` in `derivlab/agents/personas.py` |
 | Report contract | ✅ | All three required headings are present | `validate_report` in `derivlab/agents/commentary.py` |
+| Arena verdict | ✅ | Winner, user rank, and tri-state user result resolve from ranked evidence; unresolved rankings are neutral | `resolve_arena_verdict`, `ArenaVerdict` in `derivlab/agents/commentary.py` |
 | News contract | ✅ | Valid JSON array, 3–5 usable items, normalized fields/severity | `generate_news`, `_normalize_news_item` |
 | Grounding | ⚠️ partial | Prompts restrict the model to the supplied payload; no retrieval or web access | `ALPHAVANGUARD_SYSTEM_PROMPT`, `NEWS_SYSTEM_PROMPT`, `build_decision_prompt` |
 | Factual truth | ❌ not automatic | The project does not assert that every sentence is true | Residual risk, documented below |
@@ -65,6 +66,63 @@ structural score would create false confidence in semantic truth.
 | Reproducibility | ✅ local path | Local outputs are deterministic | `local_report`, `local_news`, `policy_decision` |
 
 ---
+
+## Arena verdict resolution
+
+The numeric leaderboard is authoritative. The report and NewsWire no longer
+re-derive a winner from return, Sharpe, or a display name.
+
+`resolve_arena_verdict(payload)` is a pure function shared by `local_report()` and
+`local_news()`. It returns an `ArenaVerdict` with:
+
+- the resolved **winner snapshot** (a copy);
+- the resolved **user rank**;
+- a tri-state **`user_won`** value: `True`, `False`, or `None` when ranking is
+  unavailable;
+- a diagnostic **`reason`**.
+
+Resolution rules:
+
+- A valid full leaderboard must contain dictionary rows with stable keys, unique
+  ranks forming `1..N`, and at most one `is_user` row. The user is matched by
+  stable key, with `is_user` and user-rank checks where those fields are
+  available. A missing user rank can be recovered from the unique user row.
+- The supplied `winner` must agree with the rank-one row on any available key,
+  rank, or `is_user` evidence. Names and returns are labels, never identity
+  proof, and are never used to infer a winner.
+- The minimal two-desk payload without a leaderboard can still resolve from
+  explicit `winner.rank == 1` and `user_portfolio.rank`. If the user is ranked
+  first, the supplied winner must agree with the available identity evidence.
+- Duplicate identities/ranks, invalid ranks (zero, negative, boolean, string),
+  key conflicts, winner/rank conflicts, malformed entries, or a missing decisive
+  rank produce `user_won=None`. There is no guess.
+
+When the verdict is unresolved, the local report and the first NewsWire item say
+**Ranking unavailable** and make no winner, victory, or defeat claim. Available
+metrics are preserved; a missing return renders as `n/a`, never as a fabricated
+zero. The local report's comparison with AlphaVanguard stays separate from the
+overall winner, and a return gap that rounds to zero is described as effectively
+equal rather than “ahead by +0.0”.
+
+`generate_report()` and `generate_news()` skip the provider entirely when the
+verdict is unresolved, returning the neutral local output with an error reason.
+For resolved runs the existing structural report/news contracts remain. A valid
+three-heading mock that names the wrong winner is still structurally accepted and
+displayed; it cannot alter the engine's scores, ranks, winner, user position, or
+trades. `validate_report()` is intentionally still a structural check, not
+semantic validation. Full factual guarantees would require a separate
+structured-output design and are outside this change.
+
+Tests:
+
+- `tests/test_arena_verdict.py` — the 12 supplied regression cases.
+- `tests/test_arena_verdict_resolver.py` — direct resolver, immutability, invalid
+  and conflicting evidence, tie and missing-value cases.
+- `tests/test_arena_verdict_integration.py` — real `arena_score()` values,
+  four-desk `run_arena()` tie-breaks, and LLM outage/invalid/contradictory
+  narrative boundaries.
+- `tests/test_ui_apptest.py::test_ai_arena_verdict_matches_leaderboard` — the
+  rendered Arena cards and table agree with the report and NewsWire.
 
 ## Report: AlphaVanguard
 

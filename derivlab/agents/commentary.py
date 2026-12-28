@@ -63,6 +63,11 @@ percentile entry timing, or a comparable institutional technique.
 
 RULES:
 - Use only the supplied numbers. Never invent prices, dates, or trades.
+- The leaderboard ranks and winner supplied in the payload are final. Never infer
+  the winner from return, Sharpe, or a display name.
+- Keep the comparison with AlphaVanguard on return separate from the overall
+  winner. If ranking is unavailable, write "Ranking unavailable" and do not
+  declare a winner, victory, or defeat.
 - Be direct and specific; no boilerplate disclaimers.
 - Do not output JSON, code fences, or any section outside the three headings.
 - Keep the report under 420 words.
@@ -82,7 +87,10 @@ Return ONLY a JSON array. Each item must be an object with:
   "headline": at most 90 characters
   "detail": one or two sentences, at most 220 characters
   "severity": "high", "medium", or "low"
-No Markdown, no code fences, no prose outside the array.
+The supplied winner and ranks are final; never infer a winner from return or a
+display name. Keep the user's return comparison separate from the cycle winner.
+If the payload says ranking is unavailable, lead with "Ranking unavailable" and
+do not name a winner. No Markdown, no code fences, no prose outside the array.
 """
 
 
@@ -168,15 +176,6 @@ def _f(value: Any, default: float = 0.0) -> float:
     return number if math.isfinite(number) else default
 
 
-def _pct(value: Any, digits: int = 1) -> str:
-    number = _f(value) * 100.0
-    return f"{number:+.{digits}f}%"
-
-
-def _abs_pct(value: Any, digits: int = 1) -> str:
-    return f"{_f(value) * 100.0:.{digits}f}%"
-
-
 def _money(value: Any, currency: str = "USD") -> str:
     symbol = CURRENCY_SYMBOLS.get(currency, f"{currency} ")
     amount = _f(value)
@@ -187,6 +186,44 @@ def _money(value: Any, currency: str = "USD") -> str:
     return f"{symbol}{amount:,.0f}"
 
 
+def _optional_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _pct_optional(value: Any, digits: int = 1) -> str:
+    number = _optional_float(value)
+    return "n/a" if number is None else f"{number * 100.0:+.{digits}f}%"
+
+
+def _abs_pct_optional(value: Any, digits: int = 1) -> str:
+    number = _optional_float(value)
+    return "n/a" if number is None else f"{abs(number) * 100.0:.{digits}f}%"
+
+
+def _money_optional(value: Any, currency: str = "USD") -> str:
+    return "n/a" if _optional_float(value) is None else _money(value, currency)
+
+
+def _sharpe_optional(value: Any) -> str:
+    number = _optional_float(value)
+    return "n/a" if number is None else f"{number:.2f}"
+
+
+def _return_gap_phrase(user_return: float | None, rival_return: float | None) -> str:
+    """Describe the return comparison without turning it into a win/loss claim."""
+
+    if user_return is None or rival_return is None:
+        return "The return comparison is unavailable."
+    gap = round((user_return - rival_return) * 100.0, 1)
+    if gap == 0.0:
+        return "Your return was effectively equal to AlphaVanguard's at one-decimal precision."
+    direction = "higher" if gap > 0 else "lower"
+    return f"Your return was {abs(gap):.1f} percentage points {direction} than AlphaVanguard's."
+
+
 def _snapshot(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -195,14 +232,237 @@ def _desk_name(snapshot: dict[str, Any], fallback: str = "Desk") -> str:
     return str(snapshot.get("name") or fallback)
 
 
-def _winner_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    winner = _snapshot(payload.get("winner"))
-    if winner:
-        return winner
-    leaderboard = payload.get("leaderboard") or []
-    if isinstance(leaderboard, list) and leaderboard:
-        return max(leaderboard, key=lambda item: _f(item.get("score")))
-    return _snapshot(payload.get("ai_rival_portfolio"))
+@dataclass(frozen=True)
+class ArenaVerdict:
+    """The single, auditable interpretation of an Arena leaderboard.
+
+    ``user_won`` is tri-state: True/False only when the winner and the user's
+    rank were resolved from consistent evidence; None means the terminal must
+    not present an outcome claim at all.
+    """
+
+    winner: dict[str, Any] | None
+    user_rank: int | None
+    user_won: bool | None
+    reason: str = ""
+
+
+def _valid_rank(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value > 0 else None
+
+
+def _rank_state(snapshot: dict[str, Any]) -> tuple[int | None, bool]:
+    """Return (valid rank, invalid-if-present). A missing rank is not invalid."""
+
+    if "rank" not in snapshot:
+        return None, False
+    rank = _valid_rank(snapshot.get("rank"))
+    return rank, rank is None
+
+
+def _key_state(snapshot: dict[str, Any]) -> tuple[str | None, bool]:
+    """Return (stable key, invalid-if-present). Empty or non-string keys are bad."""
+
+    if "key" not in snapshot:
+        return None, False
+    key = snapshot.get("key")
+    if isinstance(key, str) and key.strip():
+        return key.strip(), False
+    return None, True
+
+
+def _flag_state(snapshot: dict[str, Any]) -> tuple[bool | None, bool]:
+    if "is_user" not in snapshot:
+        return None, False
+    flag = snapshot.get("is_user")
+    if isinstance(flag, bool):
+        return flag, False
+    return None, True
+
+
+def _unavailable(reason: str) -> ArenaVerdict:
+    return ArenaVerdict(winner=None, user_rank=None, user_won=None, reason=reason)
+
+
+def _resolve_board(payload: dict[str, Any], board_raw: Any) -> ArenaVerdict:
+    if not isinstance(board_raw, list) or not board_raw:
+        return _unavailable("leaderboard is empty or malformed")
+    rows: list[dict[str, Any]] = []
+    for raw in board_raw:
+        if not isinstance(raw, dict):
+            return _unavailable("leaderboard contains a non-dictionary entry")
+        key, key_bad = _key_state(raw)
+        rank, rank_bad = _rank_state(raw)
+        flag, flag_bad = _flag_state(raw)
+        if key_bad or key is None:
+            return _unavailable("leaderboard row is missing a stable key")
+        if rank_bad or rank is None:
+            return _unavailable("leaderboard row has an invalid rank")
+        if flag_bad:
+            return _unavailable("leaderboard row has an invalid is_user flag")
+        rows.append({"raw": raw, "key": key, "rank": rank, "flag": flag})
+
+    keys = [row["key"] for row in rows]
+    ranks = [row["rank"] for row in rows]
+    if len(set(keys)) != len(keys):
+        return _unavailable("leaderboard has duplicate identities")
+    if len(set(ranks)) != len(ranks):
+        return _unavailable("leaderboard has duplicate ranks")
+    if sorted(ranks) != list(range(1, len(rows) + 1)):
+        return _unavailable("leaderboard ranks do not form a complete sequence")
+    flagged = [row for row in rows if row["flag"] is True]
+    if len(flagged) > 1:
+        return _unavailable("leaderboard marks more than one user row")
+
+    user_raw = payload.get("user_portfolio")
+    if not isinstance(user_raw, dict):
+        return _unavailable("user portfolio is missing from the snapshot")
+    user_key, user_key_bad = _key_state(user_raw)
+    user_rank_field, user_rank_bad = _rank_state(user_raw)
+    user_flag, user_flag_bad = _flag_state(user_raw)
+    if user_key_bad or user_rank_bad or user_flag_bad:
+        return _unavailable("user portfolio has invalid identity or rank evidence")
+    if user_flag is False:
+        return _unavailable("user portfolio is marked as not the user")
+
+    key_rows = [row for row in rows if user_key is not None and row["key"] == user_key]
+    if user_key is not None:
+        if len(key_rows) != 1:
+            return _unavailable("user key does not identify exactly one leaderboard row")
+        user_row = key_rows[0]
+        if user_row["flag"] is False:
+            return _unavailable("user row contradicts the user key")
+        if flagged and flagged[0] is not user_row:
+            return _unavailable("user key and is_user flag identify different rows")
+    elif len(flagged) == 1:
+        user_row = flagged[0]
+    else:
+        return _unavailable("user identity is not unambiguous")
+
+    if user_rank_field is not None and user_rank_field != user_row["rank"]:
+        return _unavailable("user rank contradicts the leaderboard")
+    top = next(row for row in rows if row["rank"] == 1)
+
+    winner_raw = payload.get("winner")
+    if winner_raw is not None:
+        if not isinstance(winner_raw, dict):
+            return _unavailable("winner snapshot is malformed")
+        winner_key, winner_key_bad = _key_state(winner_raw)
+        winner_rank, winner_rank_bad = _rank_state(winner_raw)
+        winner_flag, winner_flag_bad = _flag_state(winner_raw)
+        if winner_key_bad or winner_rank_bad or winner_flag_bad:
+            return _unavailable("winner snapshot has invalid identity or rank evidence")
+        if winner_key is not None and winner_key != top["key"]:
+            return _unavailable("supplied winner contradicts the rank-one desk")
+        if winner_rank is not None and winner_rank != 1:
+            return _unavailable("supplied winner has a rank other than one")
+        if winner_flag is not None:
+            if winner_flag and top is not user_row:
+                return _unavailable("supplied winner claims the user while rank one is another desk")
+            if not winner_flag and top is user_row:
+                return _unavailable("supplied winner denies the user despite the user ranking first")
+        if winner_key is None and winner_rank is None and winner_flag is None:
+            return _unavailable("supplied winner has no verifiable identity evidence")
+
+    return ArenaVerdict(
+        winner=dict(top["raw"]),
+        user_rank=user_row["rank"],
+        user_won=user_row["rank"] == 1,
+        reason="resolved from ranked leaderboard",
+    )
+
+
+def _resolve_explicit(payload: dict[str, Any]) -> ArenaVerdict:
+    winner_raw = payload.get("winner")
+    user_raw = payload.get("user_portfolio")
+    if not isinstance(winner_raw, dict):
+        return _unavailable("winner snapshot is missing")
+    if not isinstance(user_raw, dict):
+        return _unavailable("user portfolio is missing")
+
+    rival_raw = payload.get("ai_rival_portfolio")
+    if rival_raw is not None and not isinstance(rival_raw, dict):
+        return _unavailable("rival portfolio is malformed")
+    rival = rival_raw if isinstance(rival_raw, dict) else {}
+    winner_key, winner_key_bad = _key_state(winner_raw)
+    user_key, user_key_bad = _key_state(user_raw)
+    rival_key, rival_key_bad = _key_state(rival)
+    winner_rank, winner_rank_bad = _rank_state(winner_raw)
+    user_rank, user_rank_bad = _rank_state(user_raw)
+    rival_rank, rival_rank_bad = _rank_state(rival)
+    winner_flag, winner_flag_bad = _flag_state(winner_raw)
+    user_flag, user_flag_bad = _flag_state(user_raw)
+    rival_flag, rival_flag_bad = _flag_state(rival)
+    if any(
+        (
+            winner_key_bad,
+            user_key_bad,
+            rival_key_bad,
+            winner_rank_bad,
+            user_rank_bad,
+            rival_rank_bad,
+            winner_flag_bad,
+            user_flag_bad,
+            rival_flag_bad,
+        )
+    ):
+        return _unavailable("explicit verdict has invalid identity or rank evidence")
+    if winner_rank != 1:
+        return _unavailable("supplied winner is missing rank one")
+    if user_rank is None:
+        return _unavailable("user rank is missing")
+    if rival_flag is True:
+        return _unavailable("rival portfolio is marked as the user")
+    if rival_key is not None and user_key is not None and rival_key == user_key:
+        return _unavailable("user and rival portfolios share a key")
+    if rival_rank is not None and rival_rank == user_rank:
+        return _unavailable("user and rival ranks are not distinct")
+    if rival_rank is not None and rival_rank == winner_rank:
+        if winner_key is not None and rival_key is not None and winner_key != rival_key:
+            return _unavailable("winner and rival ranks are not distinct")
+        if winner_key is None and rival_key is not None:
+            return _unavailable("winner identity is missing while the rival holds the same rank")
+        if rival_key is None and winner_key is not None:
+            return _unavailable("winner and rival ranks cannot be distinguished")
+    if user_flag is False or winner_flag is False and user_rank == 1:
+        return _unavailable("explicit is_user evidence contradicts the result")
+
+    if user_rank == 1:
+        if winner_flag is False:
+            return _unavailable("supplied winner denies the ranked-first user")
+        if winner_key is not None and user_key is not None and winner_key != user_key:
+            return _unavailable("supplied winner key contradicts the ranked-first user key")
+        if winner_key is not None and user_key is None and winner_flag is not True:
+            return _unavailable("supplied winner identity cannot be matched to the user")
+        if winner_key is None and user_key is not None and winner_flag is not True:
+            return _unavailable("supplied winner lacks identity evidence for the user")
+        if winner_key is None and user_key is None and winner_flag is not True:
+            return _unavailable("supplied winner has no identity evidence for the ranked-first user")
+    elif user_rank > 1:
+        if winner_flag is True:
+            return _unavailable("supplied winner is marked as the user despite the user ranking lower")
+        if winner_key is not None and user_key is not None and winner_key == user_key:
+            return _unavailable("supplied winner key equals the lower-ranked user key")
+
+    return ArenaVerdict(
+        winner=dict(winner_raw),
+        user_rank=user_rank,
+        user_won=user_rank == 1,
+        reason="resolved from explicit winner and user ranks",
+    )
+
+
+def resolve_arena_verdict(payload: dict[str, Any]) -> ArenaVerdict:
+    """Resolve a completed Arena payload without guessing or mutating it."""
+
+    if not isinstance(payload, dict):
+        return _unavailable("payload is missing or malformed")
+    board = payload.get("leaderboard")
+    if board is not None:
+        return _resolve_board(payload, board)
+    return _resolve_explicit(payload)
 
 
 def _triggers(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -235,101 +495,144 @@ def _trigger_sentence(payload: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _standings_phrase(
+    winner_name: str,
+    winner: dict[str, Any],
+    user: dict[str, Any],
+    user_rank: int,
+) -> str:
+    winner_score = _optional_float(winner.get("score"))
+    user_score = _optional_float(user.get("score"))
+    if winner_score is not None and user_score is not None:
+        if winner_score == user_score:
+            return (
+                f"the arena tie-break placed {winner_name} first at rank #1 and you at "
+                f"rank #{user_rank}"
+            )
+        return (
+            f"the overall arena score placed {winner_name} first at rank #1 and you at "
+            f"rank #{user_rank}"
+        )
+    return (
+        f"the supplied standings placed {winner_name} first at rank #1 and you at "
+        f"rank #{user_rank}"
+    )
+
+
 def local_report(payload: dict[str, Any]) -> str:
     user = _snapshot(payload.get("user_portfolio"))
     rival = _snapshot(payload.get("ai_rival_portfolio"))
-    winner = _winner_from_payload(payload)
     selected = _snapshot(payload.get("selected_strategy_asset"))
     triggers = _triggers(payload)
+    verdict = resolve_arena_verdict(payload)
+    winner = verdict.winner or {}
     currency = str(selected.get("currency", "USD"))
     strategy = str(selected.get("strategy", "strategy"))
     asset = str(selected.get("asset", "the asset"))
     scenario = str(selected.get("scenario", "the scenario"))
 
-    user_return = _f(user.get("return"))
-    rival_return = _f(rival.get("return"))
-    winner_return = _f(winner.get("return"))
-    user_dd = _abs_pct(user.get("max_drawdown"))
-    rival_dd = _abs_pct(rival.get("max_drawdown"))
-    user_sharpe = _f(user.get("sharpe"))
-    rival_sharpe = _f(rival.get("sharpe"))
-    user_premium = _money(user.get("premium"), currency)
-    rival_premium = _money(rival.get("premium"), currency)
-    user_rank = user.get("rank", "—")
-    winner_name = _desk_name(winner, "the rival desk")
-    user_won = user_return >= winner_return
-    beat_rival = user_return >= rival_return
-    gap = user_return - rival_return
+    user_return = _optional_float(user.get("return"))
+    rival_return = _optional_float(rival.get("return"))
+    winner_return = _optional_float(winner.get("return"))
+    user_dd = _abs_pct_optional(user.get("max_drawdown"))
+    rival_dd = _abs_pct_optional(rival.get("max_drawdown"))
+    user_sharpe = _optional_float(user.get("sharpe"))
+    rival_sharpe = _optional_float(rival.get("sharpe"))
+    user_premium = _money_optional(user.get("premium"), currency)
+    rival_premium = _money_optional(rival.get("premium"), currency)
+    user_rank = verdict.user_rank
+    winner_name = _desk_name(winner, "Desk") if winner else ""
+    user_key, _ = _key_state(user)
 
-    summary_lines = [
-        REPORT_HEADINGS[0],
-        "",
-        (
-            f"**{winner_name}** won the {scenario} cycle on {asset} with "
-            f"{_pct(winner_return)} while the user desk finished at {_pct(user_return)} "
-            f"(rank {user_rank}). AlphaVanguard AI delivered {_pct(rival_return)}."
-        ),
-        "",
-        "| Desk | Return | Max DD | Sharpe | Premium |",
-        "|---|---:|---:|---:|---:|",
-        (
-            f"| You · {strategy} | {_pct(user_return)} | {user_dd} | {user_sharpe:.2f} | "
-            f"{user_premium} |"
-        ),
-        (
-            f"| AlphaVanguard AI | {_pct(rival_return)} | {rival_dd} | {rival_sharpe:.2f} | "
-            f"{rival_premium} |"
-        ),
-    ]
-    leaderboard = payload.get("leaderboard") or []
-    for item in leaderboard:
-        if not isinstance(item, dict):
-            continue
-        if item.get("is_user"):
-            continue
-        if str(item.get("name", "")) == "AlphaVanguard AI":
-            continue
+    summary_lines = [REPORT_HEADINGS[0], ""]
+    if verdict.user_won is None:
         summary_lines.append(
-            f"| {item.get('name', 'Agent')} | {_pct(item.get('return'))} | "
-            f"{_abs_pct(item.get('max_drawdown'))} | {_f(item.get('sharpe')):.2f} | "
-            f"{_money(item.get('premium'), currency)} |"
-        )
-    if winner_name and winner_name != "AlphaVanguard AI":
-        summary_lines.extend(
-            [
-                "",
-                (
-                    f"The cross-desk winner was **{winner_name}**. The user's return gap to "
-                    f"AlphaVanguard was {gap * 100:+.1f} percentage points; the Sharpe gap was "
-                    f"{user_sharpe - rival_sharpe:+.2f}."
-                ),
-            ]
+            "**Ranking unavailable.** The terminal could not reconcile a unique "
+            "rank-one desk with a consistent user rank from this cycle; no outcome is "
+            "inferred. The available metrics are preserved below."
         )
     else:
-        summary_lines.extend(
-            [
-                "",
-                (
-                    f"Versus AlphaVanguard, the return gap was {gap * 100:+.1f} percentage "
-                    f"points and the Sharpe gap was {user_sharpe - rival_sharpe:+.2f}."
-                ),
-            ]
-        )
+        winner_score = _optional_float(winner.get("score"))
+        user_score = _optional_float(user.get("score"))
+        score_tie = winner_score is not None and user_score is not None and winner_score == user_score
+        tie_phrase = " on the arena tie-break" if score_tie else ""
+        winner_bits = [f"**{winner_name}** won the {scenario} cycle on {asset}{tie_phrase}"]
+        if winner_score is not None:
+            winner_bits.append(f"with a score of {winner_score:.1f}")
+        if winner_return is not None:
+            winner_bits.append(f"and a return of {_pct_optional(winner_return)}")
+        user_bits = [f"You finished at rank #{user_rank}"]
+        if user_score is not None:
+            user_bits.append(f"with a score of {user_score:.1f}")
+        if user_return is not None:
+            user_bits.append(f"and a return of {_pct_optional(user_return)}")
+        summary_lines.append(f"{' '.join(winner_bits)}. {' '.join(user_bits)}.")
+        summary_lines.extend(["", _return_gap_phrase(user_return, rival_return)])
 
+    summary_lines.extend(
+        [
+            "",
+            "| Desk | Return | Max DD | Sharpe | Premium |",
+            "|---|---:|---:|---:|---:|",
+            (
+                f"| You · {strategy} | {_pct_optional(user_return)} | {user_dd} | "
+                f"{_sharpe_optional(user_sharpe)} | {user_premium} |"
+            ),
+            (
+                f"| AlphaVanguard AI | {_pct_optional(rival_return)} | {rival_dd} | "
+                f"{_sharpe_optional(rival_sharpe)} | {rival_premium} |"
+            ),
+        ]
+    )
+    leaderboard = payload.get("leaderboard") or []
+    if isinstance(leaderboard, list):
+        for item in leaderboard:
+            if not isinstance(item, dict):
+                continue
+            if item.get("is_user") is True:
+                continue
+            item_key, _ = _key_state(item)
+            if user_key is not None and item_key == user_key:
+                continue
+            if item_key == "alpha" or str(item.get("name", "")) == "AlphaVanguard AI":
+                continue
+            summary_lines.append(
+                f"| {str(item.get('name', 'Agent'))} | {_pct_optional(item.get('return'))} | "
+                f"{_abs_pct_optional(item.get('max_drawdown'))} | "
+                f"{_sharpe_optional(item.get('sharpe'))} | "
+                f"{_money_optional(item.get('premium'), currency)} |"
+            )
     critique: list[str] = [REPORT_HEADINGS[1], ""]
-    if user_won:
+    if verdict.user_won is None:
+        critique.append(
+            "Ranking unavailable. The leaderboard evidence is incomplete or conflicting, so this "
+            "review makes no outcome claim. The metrics above are preserved as recorded."
+        )
+    elif verdict.user_won:
         critique.append(
             f"You won the cycle, and that execution deserves credit. "
-            f"Your {_pct(user_return)} return carried a {user_dd} maximum drawdown versus "
+            f"Your {_pct_optional(user_return)} return carried a {user_dd} maximum drawdown versus "
             f"{rival_dd} for AlphaVanguard."
         )
-        if _f(user.get("max_drawdown")) > _f(rival.get("max_drawdown")) + 0.03:
+        user_drawdown = _optional_float(user.get("max_drawdown"))
+        rival_drawdown = _optional_float(rival.get("max_drawdown"))
+        user_premium_yield = _optional_float(user.get("premium_yield"))
+        rival_premium_yield = _optional_float(rival.get("premium_yield"))
+        if (
+            user_drawdown is not None
+            and rival_drawdown is not None
+            and user_drawdown > rival_drawdown + 0.03
+        ):
             critique.append(
-                "The relative win was not free: you accepted materially more peak-to-trough risk. "
+                "The win was not free: you accepted materially more peak-to-trough risk. "
                 "In a repeat cycle, size the book so a single volatility shock cannot erase "
                 "the premium you collected."
             )
-        elif _f(user.get("premium_yield")) < _f(rival.get("premium_yield")):
+        elif (
+            user_premium_yield is not None
+            and rival_premium_yield is not None
+            and user_premium_yield < rival_premium_yield
+        ):
             critique.append(
                 "Your premium yield lagged the rival desk. You left income on the table while "
                 "taking comparable risk, which is the quietest way to underperform."
@@ -341,36 +644,54 @@ def local_report(payload: dict[str, Any]) -> str:
             )
     else:
         reasons: list[str] = []
-        if beat_rival:
+        if user_return is not None and rival_return is not None:
+            gap = round((user_return - rival_return) * 100.0, 1)
+            standings = _standings_phrase(winner_name, winner, user, user_rank)
+            if gap > 0:
+                reasons.append(
+                    f"Your return was {gap:.1f} percentage points higher than AlphaVanguard's, "
+                    f"but {standings}. Return and overall rank are separate measures."
+                )
+            elif gap < 0:
+                reasons.append(
+                    f"AlphaVanguard's return was {abs(gap):.1f} percentage points higher than "
+                    f"yours. {standings[:1].upper()}{standings[1:]}."
+                )
+            else:
+                reasons.append(
+                    f"Your return was effectively equal to AlphaVanguard's; {standings}."
+                )
+        else:
+            standings = _standings_phrase(winner_name, winner, user, user_rank)
             reasons.append(
-                f"You edged AlphaVanguard by {gap * 100:+.1f} points, but the cycle belonged to "
-                f"{winner_name} at {_pct(winner_return)}. The miss was cross-desk, not just "
-                "relative to your primary rival."
+                f"{standings[:1].upper()}{standings[1:]}; the return comparison is unavailable."
             )
-        elif user_return < rival_return:
+        user_drawdown = _optional_float(user.get("max_drawdown"))
+        rival_drawdown = _optional_float(rival.get("max_drawdown"))
+        user_premium_yield = _optional_float(user.get("premium_yield"))
+        rival_premium_yield = _optional_float(rival.get("premium_yield"))
+        if (
+            user_drawdown is not None
+            and rival_drawdown is not None
+            and user_drawdown > rival_drawdown + 0.02
+        ):
             reasons.append(
-                f"AlphaVanguard finished {abs(gap) * 100:.1f} points ahead on return; your "
-                f"{strategy.lower()} mandate did not monetize the regime as efficiently."
+                f"Your maximum drawdown reached {user_dd} versus {rival_dd}. That is a "
+                "risk-management observation, not a verdict on the macro call."
             )
-        if _f(user.get("max_drawdown")) > _f(rival.get("max_drawdown")) + 0.02:
-            reasons.append(
-                f"Your maximum drawdown reached {user_dd} versus {rival_dd}. Risk control, "
-                "not signal quality, was the first leak in the P&L."
-            )
-        if user_sharpe < rival_sharpe:
+        if user_sharpe is not None and rival_sharpe is not None and user_sharpe < rival_sharpe:
             reasons.append(
                 f"Sharpe of {user_sharpe:.2f} trailed the rival's {rival_sharpe:.2f}; the "
                 "book was not paid enough for the volatility it carried."
             )
-        if _f(user.get("premium_yield")) < _f(rival.get("premium_yield")):
+        if (
+            user_premium_yield is not None
+            and rival_premium_yield is not None
+            and user_premium_yield < rival_premium_yield
+        ):
             reasons.append(
                 f"Premium collected of {user_premium} under-used the available implied "
                 "volatility, especially around the recorded shocks."
-            )
-        if not reasons:
-            reasons.append(
-                "The desk lost on execution details rather than on the macro view; compare "
-                "the trigger timeline against your strike spacing and roll timing."
             )
         critique.extend(reasons)
     critique.append("")
@@ -450,6 +771,16 @@ def generate_report(payload: dict[str, Any], client: LLMClient | None = None) ->
             ok=True,
         )
 
+    if resolve_arena_verdict(payload).user_won is None:
+        return ArenaReport(
+            markdown=fallback,
+            model=LOCAL_CRITIC_MODEL,
+            provider=client.settings.provider,
+            source="local",
+            ok=True,
+            error="Ranking unavailable; local critic used without calling the provider.",
+        )
+
     result: LLMResult = client.generate(
         ALPHAVANGUARD_SYSTEM_PROMPT,
         json.dumps(payload, indent=2, default=str),
@@ -501,17 +832,19 @@ def _news_timestamp(payload: dict[str, Any]) -> str:
 def local_news(payload: dict[str, Any]) -> list[NewsItem]:
     user = _snapshot(payload.get("user_portfolio"))
     rival = _snapshot(payload.get("ai_rival_portfolio"))
-    winner = _winner_from_payload(payload)
+    verdict = resolve_arena_verdict(payload)
+    winner = verdict.winner or {}
     selected = _snapshot(payload.get("selected_strategy_asset"))
     model_stack = payload.get("model_stack") or []
     triggers = _triggers(payload)
     timestamp = _news_timestamp(payload)
     currency = str(selected.get("currency", "USD"))
     asset = str(selected.get("asset", "the asset"))
-    user_return = _f(user.get("return"))
-    winner_return = _f(winner.get("return"))
-    rival_return = _f(rival.get("return"))
-    winner_name = _desk_name(winner, "Rival desk")
+    user_return = _optional_float(user.get("return"))
+    winner_return = _optional_float(winner.get("return"))
+    rival_return = _optional_float(rival.get("return"))
+    user_drawdown = _optional_float(user.get("max_drawdown"))
+    winner_name = _desk_name(winner, "Rival desk") if winner else "Rival desk"
     critic_model = "local critic"
     news_model = "local newswire"
     if isinstance(model_stack, list):
@@ -524,28 +857,42 @@ def local_news(payload: dict[str, Any]) -> list[NewsItem]:
             elif "news" in role:
                 news_model = str(item.get("model", news_model))
 
-    items: list[NewsItem] = [
-        NewsItem(
+    if verdict.user_won is None:
+        first = NewsItem(
+            tag="NEON TAPE",
+            headline=f"RANKING UNAVAILABLE FOR {asset.upper()} CYCLE",
+            detail=(
+                "The terminal could not reconcile a unique rank-one desk with a consistent "
+                "user rank; metrics are preserved without a verdict."
+            ),
+            severity="medium",
+            timestamp=timestamp,
+        )
+    else:
+        first = NewsItem(
             tag="NEON TAPE",
             headline=f"{winner_name.upper()} TAKES THE {asset} CYCLE",
             detail=(
-                f"{winner_name} closes at {_pct(winner_return)} while the user desk prints "
-                f"{_pct(user_return)}. AlphaVanguard AI marks {_pct(rival_return)}."
+                f"{winner_name} closes at {_pct_optional(winner_return)} while the user desk "
+                f"prints {_pct_optional(user_return)}. AlphaVanguard AI marks "
+                f"{_pct_optional(rival_return)}."
             ),
-            severity="high" if winner_return > 0.1 else "medium",
+            severity="high" if winner_return is not None and winner_return > 0.1 else "medium",
             timestamp=timestamp,
-        ),
+        )
+    items: list[NewsItem] = [
+        first,
         NewsItem(
             tag="DESK WATCH",
             headline=(
-                f"USER DRAWDOWN {_abs_pct(user.get('max_drawdown'))} AS PREMIUM BOOK "
-                f"PRINTS {_money(user.get('premium'), currency)}"
+                f"USER DRAWDOWN {_abs_pct_optional(user.get('max_drawdown'))} AS PREMIUM BOOK "
+                f"PRINTS {_money_optional(user.get('premium'), currency)}"
             ),
             detail=(
                 "The terminal flags risk-adjusted efficiency as the next battlefield: return "
-                f"{_pct(user_return)}, Sharpe {_f(user.get('sharpe')):.2f}."
+                f"{_pct_optional(user_return)}, Sharpe {_sharpe_optional(user.get('sharpe'))}."
             ),
-            severity="high" if _f(user.get("max_drawdown")) > 0.15 else "medium",
+            severity="high" if user_drawdown is not None and user_drawdown > 0.15 else "medium",
             timestamp=timestamp,
         ),
     ]
@@ -620,6 +967,16 @@ def generate_news(payload: dict[str, Any], client: LLMClient | None = None) -> N
     timestamp = _news_timestamp(payload)
     if client is None or not client.settings.enabled:
         return NewsBundle(items=fallback, source="local", provider="local", ok=True)
+
+    if resolve_arena_verdict(payload).user_won is None:
+        return NewsBundle(
+            items=fallback,
+            model=LOCAL_NEWS_MODEL,
+            provider=client.settings.provider,
+            source="local",
+            ok=True,
+            error="Ranking unavailable; local newswire used without calling the provider.",
+        )
 
     result = client.generate(
         NEWS_SYSTEM_PROMPT,
