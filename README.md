@@ -38,7 +38,7 @@ consequence you can see.
 </p>
 
 <p align="center">
-  <em>Live AI Arena · three autonomous desks · a real OpenAI critique · one historical tape.</em>
+  <em>Recorded demo: three simulated desks and a deterministic, no-key review on historical data.</em>
 </p>
 
 ---
