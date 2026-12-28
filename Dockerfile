@@ -4,7 +4,7 @@
 # Python 3.11 is the minimum for the patched Streamlit/PyArrow releases.
 # ---------------------------------------------------------------------------
 ARG PYTHON_VERSION=3.11
-ARG APP_VERSION=1.2.0
+ARG APP_VERSION=1.2.1
 
 FROM python:${PYTHON_VERSION}-slim AS builder
 ARG APP_VERSION

@@ -2,10 +2,10 @@
 
 | Area | Owner | Last reviewed |
 |---|---|---|
-| README, top-level narrative | [@SergeyGer](https://github.com/SergeyGer) | 2026-10-23 |
-| `docs/`, ADRs, versioning | [@SergeyGer](https://github.com/SergeyGer) | 2026-10-23 |
-| GitHub Wiki | [@SergeyGer](https://github.com/SergeyGer) | 2026-10-23 |
-| Deployment and Streamlit Cloud | [@SergeyGer](https://github.com/SergeyGer) | 2026-10-23 |
+| README, top-level narrative | [@SergeyGer](https://github.com/SergeyGer) | 2026-12-28 |
+| `docs/`, ADRs, versioning | [@SergeyGer](https://github.com/SergeyGer) | 2026-12-28 |
+| GitHub Wiki | [@SergeyGer](https://github.com/SergeyGer) | 2026-12-28 |
+| Deployment and Streamlit Cloud | [@SergeyGer](https://github.com/SergeyGer) | 2026-12-28 |
 
 ## Review policy
 

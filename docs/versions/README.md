@@ -5,8 +5,9 @@ immutable release snapshots for support and audits.
 
 | Version | Status | Snapshot | Release notes |
 |---|---|---|---|
-| `main` | Development | [README](../../README.md) · [Wiki](https://github.com/SergeyGer/DerivLab/wiki) | [Unreleased](../../CHANGELOG.md) |
-| **1.2.0** | **Current** | [v1.2.0](v1.2.0.md) | [v1.2.0](../../CHANGELOG.md) |
+| `main` | Development | [README](../../README.md) · [Wiki](https://github.com/SergeyGer/DerivLab/wiki) | [CHANGELOG](../../CHANGELOG.md) |
+| **1.2.1** | **Current** | [v1.2.1](v1.2.1.md) | [v1.2.1](../../CHANGELOG.md) |
+| 1.2.0 | Previous | [v1.2.0](v1.2.0.md) | [v1.2.0](../../CHANGELOG.md) |
 | 1.1.0 | Superseded | [v1.1.0](v1.1.0.md) | [v1.1.0](../../CHANGELOG.md) |
 | 1.0.1 | Legacy | [v1.0.1](v1.0.1.md) | [v1.0.1](../../CHANGELOG.md) |
 

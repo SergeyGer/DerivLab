@@ -1,7 +1,7 @@
 # LLM Quality & Reliability
 
 **Last verified:** 2026-12-28
-**Applies to:** DerivLab 1.2.0
+**Applies to:** DerivLab 1.2.1
 **Owner:** [@SergeyGer](https://github.com/SergeyGer)
 
 DerivLab is **local-first**. LLM output is an optional narrative and
